@@ -1,0 +1,4 @@
+interface:
+  display_name: "Speaker Calibration"
+  short_description: "Measure stereo speakers, tune EQ and verify results"
+  default_prompt: "Use $speaker-calibration to measure my speakers and verify a room EQ for my listening position."
