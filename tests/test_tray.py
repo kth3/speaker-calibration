@@ -77,6 +77,11 @@ class TrayTest(unittest.TestCase):
         for expected in [self.off, self.on, self.off]:
             subprocess.run([exe], cwd=self.folder, check=True, timeout=10)
             self.assertEqual(self.path.read_bytes(), expected)
+        with self.path.open("rb"):  # An open handle makes File.Replace fail.
+            proc = subprocess.run([exe], check=False, cwd=self.folder, timeout=10)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(self.path.read_bytes(), self.off)
+        self.assertEqual(list(self.folder.glob("*.tmp")), [])
         edited = self.off + b"# manual"
         self.path.write_bytes(edited)
         proc = subprocess.run([exe], check=False, cwd=self.folder, timeout=10)

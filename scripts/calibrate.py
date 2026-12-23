@@ -5,12 +5,23 @@ import argparse
 import csv
 import json
 import os
+import sys
 from pathlib import Path
 
 import apo
 import numpy as np
 import windows_audio
-from acoustics import BANDS, FS, MID, analyze, excitation, gains, stats, suggest
+from acoustics import (
+    BANDS,
+    FS,
+    MID,
+    analyze,
+    excitation,
+    gains,
+    stats,
+    suggest,
+    sweep_shape,
+)
 
 
 def config():
@@ -22,6 +33,13 @@ def config():
         )
         / "EqualizerAPO/config/config.txt"
     )
+
+
+def stamp(path):
+    try:
+        return path.stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
 
 
 def dump(path, obj):
@@ -44,6 +62,7 @@ def record(folder, p, delta, meta):
             balance_db=float((lr[idx, 0] - lr[idx, 1]).mean()),
             mid_balance_db=float((lr[MID, 0] - lr[MID, 1]).mean()),
             repeat_max_db=float(delta.max()),
+            sweep_normalized=True,
         )
         np.savetxt(
             folder / "bands.csv",
@@ -55,13 +74,22 @@ def record(folder, p, delta, meta):
         )
         if delta.max() > 2:
             print("Warning: inspect unstable bands before correction")
+        if np.ptp(meta.get("delay_ms", [0])) > 5:
+            print("Warning: sweep timing moved over 5 ms; check for audio dropouts")
     dump(folder / "session.json", meta)
     print(json.dumps(meta, ensure_ascii=False, indent=2))
 
 
 def read(folder):
     with np.load(folder / "response.npz", allow_pickle=False) as d:
-        return d["power"], d["delta"], load(folder / "session.json")
+        p, delta, meta = d["power"], d["delta"], load(folder / "session.json")
+    # Older sessions lack the sweep correction; the same factor applies afterwards.
+    if not meta.get("sweep_normalized"):
+        p = p / sweep_shape()
+        print(
+            "Note: older session; its repeat differences predate the sweep correction"
+        )
+    return p, delta, meta
 
 
 def make_plan(folder):
@@ -86,7 +114,8 @@ def predict(p, plan):
 
 
 def compare(folder, after, plan, out):
-    p, _, m = read(folder)
+    p, delta, m = read(folder)
+    repeats = {"before": delta}
     old = stats(p)
     ref = old[2]
     curves = {"Before": old[1] - ref}
@@ -100,10 +129,37 @@ def compare(folder, after, plan, out):
         pre = spec["preamp"]
         curves["Predicted"] = stats(predict(p, spec))[1] - ref - pre
     if after:
-        new, _, meta = read(after)
+        new, repeats["after"], meta = read(after)
         for key in ["endpoint", "input", "mic_channel", "channels", "shared", "peak"]:
             if m.get(key) != meta.get(key):
                 raise ValueError("Changed measurement setting: " + key)
+        problems = []
+        # Only a comparison of two synthetic sessions has no APO state to verify.
+        verify = plan and not (m.get("synthetic") and meta.get("synthetic"))
+        if verify and not spec["config_sha256"]:
+            problems.append("no APO config was recorded for the baseline")
+        elif verify:
+            backup = apo.backup_path(config(), spec)
+            original = backup.read_bytes() if backup.is_file() else None
+            state = apo.status(meta, spec, original)
+            if state != "ON":
+                problems.append("plan state in --after: " + state)
+        levels = [s.get("windows_db") for s in (m, meta)]
+        if None in levels:
+            if verify:
+                problems.append("Windows volume was not recorded")
+        elif round(abs(levels[1] - levels[0]), 3) > 0.1:
+            problems.append(
+                f"Windows volume changed by {levels[1] - levels[0]:+.2f} dB"
+            )
+        if problems and plan:
+            raise ValueError(
+                "Cannot verify the plan: "
+                + "; ".join(problems)
+                + ". Measure again, or compare without --plan"
+            )
+        for text in problems:
+            print("Warning:", text)
         lr, y, r = stats(new)
         curves["Measured"] = y - ref - pre
         print(
@@ -121,6 +177,10 @@ def compare(folder, after, plan, out):
             )
     if len(curves) == 1:
         raise ValueError("Supply --after and/or --plan")
+    for name, change in repeats.items():
+        if change.max() > 2:
+            band = BANDS[change.max(axis=1).argmax()]
+            print(f"Warning: {name} repeats differ {change.max():.1f} dB at {band} Hz")
     out.mkdir(parents=True, exist_ok=False)
     with (out / "comparison.csv").open("x", newline="") as f:
         w = csv.writer(f)
@@ -165,8 +225,8 @@ def demo(folder):
     b, a = iirpeak(130, 4, fs=FS)
     mono = x[:, 0] + 0.88 * x[:, 1]
     y = np.pad(mono + 2 * lfilter(b, a, mono), (12000, 0))
-    p, delta, score = analyze(x, y)
-    record(folder, p, delta, {"synthetic": True, "peak_ratio": score})
+    p, delta, quality = analyze(x, y)
+    record(folder, p, delta, {"synthetic": True, **quality})
     make_plan(folder)
     compare(folder, None, folder / "plan.json", folder / "preview")
 
@@ -218,6 +278,8 @@ def diagnostics(folders, out):
 
 
 def main():
+    # Device names may not fit the console code page, e.g. cp949.
+    sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="action", required=True)
     subs.add_parser("devices")
@@ -255,9 +317,17 @@ def main():
         if args.folder.exists():
             raise FileExistsError(args.folder)
         path = config()
-        h = apo.digest(path.read_bytes()) if path.is_file() else None
-        p, delta, m = windows_audio.capture(args)
-        record(args.folder, p, delta, dict(m, config_sha256=h))
+        begin = stamp(path)
+        state = apo.state(path.read_bytes() if path.is_file() else None)
+
+        def watch():
+            # Every toggle rewrites the file, so OFF and back ON is noticed too.
+            if stamp(path) != begin:
+                raise RuntimeError("APO config changed during measurement")
+
+        p, delta, m = windows_audio.capture(args, watch)
+        watch()
+        record(args.folder, p, delta, dict(m, **state))
     elif args.action == "demo":
         demo(args.folder)
     elif args.action == "plan":

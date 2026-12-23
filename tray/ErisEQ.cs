@@ -180,20 +180,29 @@ sealed class ErisEQ : Form
     }
     void RefreshEQ(bool change, bool show)
     {
+        string error = null;
         try
         {
             mode = profile.Read(change);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             mode = 2;
             show = true;
+            error = ex.Message;
         }
         tray.Icon = icons[mode];
         tray.Text = "Eris EQ · " + Caption + "  |  Ctrl+Alt+E";
         menu.Invalidate();
         if (show)
             Display();
+        if (error != null)
+        {
+            tray.BalloonTipTitle = "Eris EQ · " + Caption;
+            tray.BalloonTipText = error;
+            tray.BalloonTipIcon = ToolTipIcon.Warning;
+            tray.ShowBalloonTip(5000);
+        }
     }
     protected override void WndProc(ref Message m)
     {
@@ -292,8 +301,8 @@ sealed class ErisEQ : Form
             if (e.Button == MouseButtons.Left)
                 RefreshEQ(false, true);
         };
+        tray.Visible = true; // First, or a startup error has no icon to notify from.
         RefreshEQ(false, false);
-        tray.Visible = true;
     }
     void Preview()
     {

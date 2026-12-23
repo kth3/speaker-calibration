@@ -6,12 +6,55 @@ import math
 import os
 import tempfile
 import uuid
+from contextlib import suppress
 
 MARK = "# BEGIN speaker-calibration"
 
 
 def digest(b):
     return hashlib.sha256(b).hexdigest()
+
+
+def state(raw):
+    """Hash the config, the part before the managed block, and the block itself."""
+    if raw is None:
+        return dict.fromkeys(["config_sha256", "base_sha256", "block_sha256"])
+    base, found, rest = raw.partition(b"\r\n" + MARK.encode())
+    return {
+        "config_sha256": digest(raw),
+        "base_sha256": digest(base),
+        "block_sha256": digest(MARK.encode() + rest) if found else None,
+    }
+
+
+def status(session, plan, original=None):
+    """The plan's state while a session was measured; only "ON" is verified.
+
+    Sessions without block hashes need the original config to rebuild both states.
+    """
+    block = render(plan).encode("ascii")
+    expected = plan["config_sha256"]
+    seen = session.get("config_sha256")
+    if "block_sha256" in session:
+        if session["base_sha256"] is None:
+            return "no APO config"
+        if session["base_sha256"] != expected:
+            return "other settings changed"
+        known = {
+            digest(block): "ON",
+            digest(disabled(block)): "OFF",
+            None: "not applied",
+        }
+        return known.get(session["block_sha256"], "different managed block")
+    if seen == expected:
+        return "not applied"
+    if not seen or original is None or digest(original) != expected:
+        return "unknown (older session without a matching backup)"
+    known = {
+        digest(original + b"\r\n" + tail): name
+        for tail, name in [(block, "ON"), (disabled(block), "OFF")]
+    }
+    return known.get(seen, "other settings changed")
 
 
 def validate(plan):
@@ -50,14 +93,33 @@ def disabled(block):
     )
 
 
+def backup_path(path, plan):
+    expected = plan["config_sha256"]
+    if (
+        not isinstance(expected, str)
+        or len(expected) != 64
+        or not all(c in "0123456789abcdef" for c in expected)
+    ):
+        raise ValueError("Missing valid config hash")
+    return path.with_name("speaker-before-" + expected + ".bak")
+
+
 def replace(path, prior, data):
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        tmp.write(data)
-        tmp.flush()
-        os.fsync(tmp.fileno())
-    if path.read_bytes() != prior:
-        raise RuntimeError("Concurrent edit: stopped before replace")
-    os.replace(tmp.name, path)
+    handle, name = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(handle, "wb") as tmp:
+            tmp.write(data)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        if path.read_bytes() != prior:
+            raise RuntimeError("Concurrent edit: stopped before replace")
+        os.replace(name, path)
+    finally:
+        # Keep the new file if the config itself vanished: it may be the only copy.
+        # A failed cleanup must not hide the original error.
+        if path.exists():
+            with suppress(OSError):
+                path.with_name(os.path.basename(name)).unlink(missing_ok=True)
     if path.read_bytes() != data:
         raise RuntimeError("Read-back mismatch")
 
@@ -70,15 +132,7 @@ def update(path, plan, commit=False, restore=False):
     if b"\x00" in before:
         raise ValueError("Expected ASCII-compatible config")
     expected = plan["config_sha256"]
-    backup = (
-        path.with_name("speaker-before-" + expected + ".bak")
-        if isinstance(expected, str)
-        and len(expected) == 64
-        and all(c in "0123456789abcdef" for c in expected)
-        else None
-    )
-    if not backup:
-        raise ValueError("Missing valid config hash")
+    backup = backup_path(path, plan)
     if backup.is_symlink():
         raise ValueError("Backup is a link")
     original = backup.read_bytes() if restore else before

@@ -90,7 +90,7 @@ def compensated(v, offset):
                 raise RuntimeError("Check Windows volume: restore failed")
 
 
-def capture(args):
+def capture(args, watch=lambda: None):
     import sounddevice as sd
 
     rows, d = devices(args.action != "ambient")
@@ -154,13 +154,27 @@ def capture(args):
         else:
             with compensated(d.EndpointVolume, args.offset) as volume:
                 meta.update(volume)
+
+                def steady():
+                    v = d.EndpointVolume
+                    shift = v.GetMasterVolumeLevel() - volume["windows_db"]
+                    if v.GetMute() or round(abs(shift), 3) > 0.1:
+                        raise RuntimeError("Windows volume changed during measurement")
+                    watch()
+
                 time.sleep(0.25)
                 with sd.OutputStream(
                     device=out, channels=2, samplerate=FS, dtype="float32"
                 ) as stream:
-                    if stream.write(x):
-                        errors.append("output underflow")
+                    # Drop what came before playback, so only latency remains.
+                    frames.clear()
+                    errors.clear()
+                    for k in range(0, len(x), FS // 2):
+                        if stream.write(x[k : k + FS // 2]):
+                            errors.append("output underflow")
+                        steady()
                 time.sleep(0.4)
+                steady()
     if errors:
         raise RuntimeError(errors)
     if not frames:
@@ -171,7 +185,7 @@ def capture(args):
         return None, None, dict(meta, noise=noise(y[FS:]))
     if devices()[1].id != d.id:
         raise RuntimeError("Audio route changed during measurement")
-    p, delta, score = analyze(x, y)
+    p, delta, quality = analyze(x, y)
     if args.hiss:
         meta["noise"] = noise(y[31 * FS : 42 * FS])
-    return p, delta, dict(meta, peak_ratio=score)
+    return p, delta, dict(meta, **quality)
