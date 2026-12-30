@@ -29,7 +29,6 @@ examples/*
 
 !/tray/
 tray/*
-!tray/*.cs
 !tray/build.py
 !tray/README.md
 !tray/LICENSE.txt
@@ -41,3 +40,15 @@ tray/*
 !tray/power_settings_new.png
 !examples/tray.png
 !/LICENSE
+
+!tray/native/
+tray/native/*
+!tray/native/build.rs
+!tray/native/Cargo.toml
+!tray/native/Cargo.lock
+!tray/native/src/
+!tray/native/art/
+tray/native/src/*
+!tray/native/src/*.rs
+tray/native/art/*
+!tray/native/art/*.png

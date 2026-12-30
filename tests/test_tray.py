@@ -12,20 +12,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tray"))
 import build
 from build import apo
 
-HARNESS = """
-using System;
-using System.IO;
-class Test {
-    static int Main() {
-        try {
-            var p = new Profile("config.txt");
-            Console.WriteLine(p.Read(true));
-            return 0;
-        } catch (IOException) { return 2; }
-    }
-}
-"""
-
 
 class TrayTest(unittest.TestCase):
     def setUp(self):
@@ -61,7 +47,7 @@ class TrayTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             apo.update(self.path, self.plan, restore=True, commit=True)
 
-    @unittest.skipUnless(os.name == "nt", "Windows Framework compiler")
+    @unittest.skipUnless(os.name == "nt", "Windows Rust MSVC and SDK")
     def test_compiled_app(self):
         data = build.profile(self.path, self.plan)
         app = self.folder / "ErisEQ.exe"
@@ -70,20 +56,15 @@ class TrayTest(unittest.TestCase):
         self.assertTrue(
             (self.folder / "preview.png").read_bytes().startswith(b"\x89PNG")
         )
-        harness = self.folder / "Test.cs"
-        harness.write_text(HARNESS, encoding="ascii")
-        exe = self.folder / "test.exe"
-        build.compile_app(data, exe, harness)
-        for expected in [self.off, self.on, self.off]:
-            subprocess.run([exe], cwd=self.folder, check=True, timeout=10)
-            self.assertEqual(self.path.read_bytes(), expected)
-        with self.path.open("rb"):  # An open handle makes File.Replace fail.
-            proc = subprocess.run([exe], check=False, cwd=self.folder, timeout=10)
-        self.assertEqual(proc.returncode, 2)
-        self.assertEqual(self.path.read_bytes(), self.off)
-        self.assertEqual(list(self.folder.glob("*.tmp")), [])
-        edited = self.off + b"# manual"
-        self.path.write_bytes(edited)
-        proc = subprocess.run([exe], check=False, cwd=self.folder, timeout=10)
-        self.assertEqual(proc.returncode, 2)
-        self.assertEqual(self.path.read_bytes(), edited)
+        with self.assertRaises(FileExistsError):
+            build.compile_app(data, app)
+        for name, payload in (("on", self.on), ("off", self.off), ("profile", data)):
+            (self.folder / (name + ".bin")).write_bytes(payload)
+        cargo = build.tool("cargo.exe")
+        env = dict(os.environ, ERIS_FIXTURE=str(self.folder))
+        env["PATH"] = str(cargo.parent) + os.pathsep + env["PATH"]
+        subprocess.run(
+            [cargo, "test", "--locked", "--", "--include-ignored"],
+            cwd=build.HERE / "native", env=env, check=True, timeout=180,
+        )
+        self.assertEqual(self.path.read_bytes(), self.on)

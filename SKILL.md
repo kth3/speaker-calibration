@@ -57,7 +57,7 @@ $io = @('--mic',$mic,'--speaker',$sp,'--channels','2','--play')
 
 ## 선택 기능: Windows 트레이 앱
 
-상주 앱이나 EQ 전환 단축키를 요청하면 [tray/README.md](tray/README.md)를 참고한다. 적용·검증한 실제 계획으로 `& $py "$skill/tray/build.py" before/plan.json --out "$env:LOCALAPPDATA/SpeakerCalibration/ErisEQ.exe"`를 실행한다. 기존 실행 파일, 시작프로그램, 시스템 설정은 빌드만으로 변경되지 않는다. OFF는 관리 블록을 주석 처리한 상태이므로 재측정 비교 시 ON을 확인하고, 새 기준 측정 전에는 앱을 종료한 뒤 원래 계획으로 restore한다.
+상주 앱이나 EQ 전환 단축키를 요청하면 [tray/README.md](tray/README.md)를 참고한다. 적용·검증한 실제 계획으로 `& $py "$skill/tray/build.py" before/plan.json --out "$env:LOCALAPPDATA/SpeakerCalibration/ErisEQ-rust.exe"`를 실행한다. 기존 실행 파일, 시작프로그램, 시스템 설정은 빌드만으로 변경되지 않는다. OFF는 관리 블록을 주석 처리한 상태이므로 재측정 비교 시 ON을 확인하고, 새 기준 측정 전에는 앱을 종료한 뒤 원래 계획으로 restore한다.
 
 ## 노브·잡음·배치 실험
 

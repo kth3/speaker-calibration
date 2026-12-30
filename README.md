@@ -62,7 +62,7 @@ $py = '.\.speaker-venv\Scripts\python.exe'
 
 스피커에 이어폰을 연결할 때 **Ctrl+Alt+E**로 이 스킬이 추가한 보정만 전환합니다. 이전부터 쓰던 다른 EQ는 유지합니다. 적용된 계획으로 PC별 실행 파일을 만들며, 스킬을 복사해도 앱이 자동으로 설치되거나 실행되지 않습니다.
 
-[빌드·사용·복구 방법](tray/README.md) · [C# 소스](tray/ErisEQ.cs) · [아이콘 라이선스](tray/LICENSE.txt)
+[빌드·사용·복구 방법](tray/README.md) · [Rust 소스](tray/native/src/main.rs) · [아이콘 라이선스](tray/LICENSE.txt)
 
 ## 검증 범위
 
